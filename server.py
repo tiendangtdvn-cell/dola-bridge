@@ -43,11 +43,27 @@ POLL_DEADLINE = 30 * 60
 POOLS = [
     {"name": "pool1", "label": "Bể 1",
      "base": os.environ.get("DOLA_POOL1_BASE", "").rstrip("/"),
+     "public_base": os.environ.get("DOLA_POOL1_PUBLIC_BASE",
+                                   os.environ.get("DOLA_POOL1_BASE", "")).rstrip("/"),
      "key": os.environ.get("DOLA_POOL1_KEY", "")},
     {"name": "pool2", "label": "Bể 2",
      "base": os.environ.get("DOLA_POOL2_BASE", "http://127.0.0.1:8002").rstrip("/"),
+     "public_base": os.environ.get("DOLA_POOL2_PUBLIC_BASE", "").rstrip("/"),
      "key": os.environ.get("DOLA_POOL2_KEY", "")},
 ]
+
+
+def public_video_url(url, pool_name):
+    """Bể trả URL clip dạng localhost; đổi sang địa chỉ public của bể để xem/tải được."""
+    if not url or not isinstance(url, str):
+        return url
+    u = urllib.parse.urlsplit(url)
+    if u.hostname not in ("127.0.0.1", "localhost", "::1"):
+        return url
+    for p in POOLS:
+        if p["name"] == pool_name and p["public_base"]:
+            return p["public_base"] + u.path + (("?" + u.query) if u.query else "")
+    return url
 
 # ---------------- trạng thái việc ----------------
 _lock = threading.Lock()
@@ -85,9 +101,11 @@ def find_job(jid):
 
 
 def public_job(j):
-    return {k: j.get(k) for k in
-            ("id", "prompt", "duration", "ratio", "model", "status", "pool",
-             "video_url", "error", "created_at", "updated_at", "image_count")}
+    out = {k: j.get(k) for k in
+           ("id", "prompt", "duration", "ratio", "model", "status", "pool",
+            "video_url", "error", "created_at", "updated_at", "image_count")}
+    out["video_url"] = public_video_url(out.get("video_url"), j.get("pool"))
+    return out
 
 
 # ---------------- gọi bể ----------------
@@ -264,7 +282,8 @@ def run_job(job):
             s = extract_status(data)
             if s in ("completed", "complete", "succeeded", "success", "done"):
                 job["status"] = "completed"
-                job["video_url"] = extract_video_url(data)
+                job["video_url"] = public_video_url(extract_video_url(data),
+                                                    pool["name"])
                 job["error"] = None
                 break
             if s in ("failed", "error", "cancelled", "canceled"):
