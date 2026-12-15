@@ -181,7 +181,13 @@ def pool_health(pool):
 def ranked_pools():
     hs = [(pool_health(p), p) for p in POOLS]
     usable = [(h, p) for h, p in hs if h["reachable"] and h["healthy"] > 0]
-    usable.sort(key=lambda hp: -hp[0]["capacity"])  # hòa: pool1 trước (thứ tự gốc)
+    # trừ việc đang chạy trên từng bể (mỗi clip 4 điểm) để chia đều hai bể,
+    # tránh dồn hết vào bể capacity cao hơn gây chặn tần suất thượng nguồn
+    inflight = {}
+    for j in _jobs:
+        if j.get("status") == "running" and j.get("pool"):
+            inflight[j["pool"]] = inflight.get(j["pool"], 0) + 1
+    usable.sort(key=lambda hp: -(hp[0]["capacity"] - 4 * inflight.get(hp[1]["name"], 0)))
     return usable, hs
 
 
@@ -287,13 +293,22 @@ def run_job(job):
                 job["error"] = None
                 break
             if s in ("failed", "error", "cancelled", "canceled"):
+                err = str(data.get("error") or data.get("detail")
+                          or "Bể báo việc thất bại.")[:500]
+                # chặn tần suất thượng nguồn: điểm chưa trừ, chuyển bể còn lại
+                if "710022002" in err or "限流" in err:
+                    errors.append("%s: %s" % (pool["label"], err))
+                    job["pool"] = None
+                    job["gateway_id"] = None
+                    break
                 job["status"] = "failed"
-                job["error"] = str(data.get("error") or data.get("detail")
-                                   or "Bể báo việc thất bại.")[:500]
+                job["error"] = err
                 break
         else:
             job["status"] = "failed"
             job["error"] = "Quá 30 phút bể chưa trả kết quả."
+        if job["status"] == "running" and job.get("pool") is None:
+            continue  # failover sang bể kế tiếp trong vòng for
         job["updated_at"] = int(time.time())
         with _lock:
             save_jobs()
