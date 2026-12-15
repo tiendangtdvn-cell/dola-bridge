@@ -1,0 +1,6 @@
+.env
+jobs.json
+media/
+__pycache__/
+*.log
+test-jobs-*.json
